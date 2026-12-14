@@ -4,7 +4,7 @@
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>科技聯盟-花費成本排行榜</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
 
 <style>
 body{
@@ -160,25 +160,30 @@ th{ background:#fafafa; }
 <script type="module">
 const GROUPS=["第1組","第2組","第3組","第4組","第5組","第6組","第7組"];
 
-import { initializeApp } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-app.js";
-import {
-  getFirestore, doc, onSnapshot, runTransaction,
-  serverTimestamp, setDoc, getDoc
-} from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
-
+const live = location.origin === "https://nculuyuhao.github.io";
+const storageKey = "techleague.local.costs.v1";
+let db, ref, firestore;
+const notice = document.createElement("p");
+document.getElementById("scoreTable").before(notice);
+notice.textContent = live ? "共用計分板" : "本機練習，資料僅存於此瀏覽器";
+if (live) {
+  const {initializeApp} = await import("https://www.gstatic.com/firebasejs/12.6.0/firebase-app.js");
+  firestore = await import("https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js");
+  const {getFirestore, doc, getDoc, setDoc, serverTimestamp} = firestore;
 const app=initializeApp({
   apiKey:"AIzaSyDaVs55ij_E9B8WfAYkd4u1EjriQjnbs0k",
   authDomain:"techleague-e39af.firebaseapp.com",
   projectId:"techleague-e39af"
 });
-const db=getFirestore(app);
-const ref=doc(db,"scoreboard","main");
+db=getFirestore(app);
+ref=doc(db,"scoreboard","main");
 
 const init=await getDoc(ref);
 if(!init.exists()){
   await setDoc(ref,{ costs:Array(7).fill(0), updatedAt:serverTimestamp() });
 }
 
+}
 const helperSel=document.getElementById("helper");
 const groupDisplay=document.getElementById("groupDisplay");
 function idx(){ return helperSel.selectedIndex; }
@@ -186,26 +191,54 @@ function sync(){ groupDisplay.value=GROUPS[idx()]; }
 helperSel.onchange=sync;
 sync();
 
-const chart=new Chart(document.getElementById("chart"),{
+let chart;
+const chartScript = document.createElement("script");
+chartScript.src = "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js";
+let current = Array(7).fill(0);
+chartScript.onload = () => {
+chart=new Chart(document.getElementById("chart"),{
   type:"bar",
-  data:{ labels:GROUPS, datasets:[{ label:"花費成本", data:Array(7).fill(0) }]},
+  data:{ labels:GROUPS, datasets:[{ label:"花費成本", data:current }]},
   options:{ responsive:true, maintainAspectRatio:false, animation:false,
     scales:{ y:{ beginAtZero:true }}}
 });
 
-onSnapshot(ref,snap=>{
-  const costs=snap.data()?.costs||Array(7).fill(0);
-  chart.data.datasets[0].data=costs;
-  chart.update();
+};
+chartScript.onerror = () => { notice.textContent += "（圖表未載入，可使用表格）"; };
+document.head.append(chartScript);
+function render(costs) {
+  if (!Array.isArray(costs) || costs.length !== 7 ||
+      !costs.every(n => Number.isSafeInteger(n) && n >= 0)) return;
+  current = costs;
+  if (chart) {
+    chart.data.datasets[0].data = costs;
+    chart.update();
+  }
   document.getElementById("scoreTable").innerHTML=
     "<tr><th>組別</th><th>成本</th></tr>"+
     GROUPS.map((g,i)=>`<tr><td>${g}</td><td>${costs[i]}</td></tr>`).join("");
-});
+}
+if (live) {
+  firestore.onSnapshot(ref, snap => render(snap.data()?.costs));
+} else {
+  try { render(JSON.parse(localStorage.getItem(storageKey))); } catch {}
+  render(current);
+}
 
 async function apply(sign){
-  const d=parseInt(delta.value,10);
-  if(d<=0) return;
+  const d=Number(document.getElementById("delta").value);
+  if(!Number.isSafeInteger(d) || d<=0) return;
   const g=idx();
+  if (!live) {
+    const next = current.slice();
+    next[g] = Math.max(0, next[g] + sign*d);
+    if (!Number.isSafeInteger(next[g])) return;
+    render(next);
+    try { localStorage.setItem(storageKey, JSON.stringify(next)); }
+    catch { notice.textContent = "本機練習，關閉分頁後資料將遺失"; }
+    return;
+  }
+  const {runTransaction, serverTimestamp} = firestore;
   await runTransaction(db,async tx=>{
     const snap=await tx.get(ref);
     const costs=snap.data().costs.slice();
