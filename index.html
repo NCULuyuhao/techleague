@@ -167,9 +167,10 @@ const notice = document.createElement("p");
 document.getElementById("scoreTable").before(notice);
 notice.textContent = live ? "共用計分板" : "本機練習，資料僅存於此瀏覽器";
 if (live) {
+  try {
   const {initializeApp} = await import("https://www.gstatic.com/firebasejs/12.6.0/firebase-app.js");
   firestore = await import("https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js");
-  const {getFirestore, doc, getDoc, setDoc, serverTimestamp} = firestore;
+  const {getFirestore, doc} = firestore;
 const app=initializeApp({
   apiKey:"AIzaSyDaVs55ij_E9B8WfAYkd4u1EjriQjnbs0k",
   authDomain:"techleague-e39af.firebaseapp.com",
@@ -178,11 +179,11 @@ const app=initializeApp({
 db=getFirestore(app);
 ref=doc(db,"scoreboard","main");
 
-const init=await getDoc(ref);
-if(!init.exists()){
-  await setDoc(ref,{ costs:Array(7).fill(0), updatedAt:serverTimestamp() });
-}
-
+  } catch {
+    notice.textContent = "無法連上共用計分板，請檢查網路並重新整理。";
+    document.getElementById("addBtn").disabled = true;
+    document.getElementById("subBtn").disabled = true;
+  }
 }
 const helperSel=document.getElementById("helper");
 const groupDisplay=document.getElementById("groupDisplay");
@@ -219,20 +220,29 @@ function render(costs) {
     GROUPS.map((g,i)=>`<tr><td>${g}</td><td>${costs[i]}</td></tr>`).join("");
 }
 if (live) {
-  firestore.onSnapshot(ref, snap => render(snap.data()?.costs));
+  if (ref) firestore.onSnapshot(ref, snap => {
+    render(snap.exists() ? snap.data().costs : Array(7).fill(0));
+  }, () => { notice.textContent = "無法讀取共用分數，請確認連線與權限。"; });
 } else {
   try { render(JSON.parse(localStorage.getItem(storageKey))); } catch {}
   render(current);
 }
 
+async function updateScore(sign) {
+  const status = document.getElementById("status");
+  status.setAttribute("role", "status");
+  status.textContent = "";
+  try { await apply(sign); }
+  catch { status.textContent = "未能更新，請檢查分數、網路或權限。"; }
+}
 async function apply(sign){
   const d=Number(document.getElementById("delta").value);
-  if(!Number.isSafeInteger(d) || d<=0) return;
+  if(!Number.isSafeInteger(d) || d<=0) throw Error("Invalid amount");
   const g=idx();
   if (!live) {
     const next = current.slice();
     next[g] = Math.max(0, next[g] + sign*d);
-    if (!Number.isSafeInteger(next[g])) return;
+    if (!Number.isSafeInteger(next[g])) throw Error("Out of range");
     render(next);
     try { localStorage.setItem(storageKey, JSON.stringify(next)); }
     catch { notice.textContent = "本機練習，關閉分頁後資料將遺失"; }
@@ -241,14 +251,17 @@ async function apply(sign){
   const {runTransaction, serverTimestamp} = firestore;
   await runTransaction(db,async tx=>{
     const snap=await tx.get(ref);
-    const costs=snap.data().costs.slice();
+    const costs = snap.exists() ? snap.data().costs.slice() : Array(7).fill(0);
+    if (!Array.isArray(costs) || costs.length !== 7 ||
+        !costs.every(n => Number.isSafeInteger(n) && n >= 0)) throw Error("Invalid scores");
     costs[g]=Math.max(0,costs[g]+sign*d);
+    if (!Number.isSafeInteger(costs[g])) throw Error("Out of range");
     tx.set(ref,{costs,updatedAt:serverTimestamp()},{merge:true});
   });
 }
 
-document.getElementById("addBtn").onclick=()=>apply(+1);
-document.getElementById("subBtn").onclick=()=>apply(-1);
+document.getElementById("addBtn").onclick=()=>updateScore(1);
+document.getElementById("subBtn").onclick=()=>updateScore(-1);
 </script>
 </body>
 </html>
